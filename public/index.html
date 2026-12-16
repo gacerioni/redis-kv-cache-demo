@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark2">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Redis · Laboratório de KV cache</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 9a9 9 0 1 1 .8 7M3 4v5h5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="8.5" y="14" width="7" height="7" rx="1"/><path d="M6.5 10v2h11v-2m-5.5 2v2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="10" y="10" width="4" height="4" rx=".5"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-token" viewBox="0 0 24 24"><path d="M12 22V2M7 5l5-3 5 3M7 19l5 3 5-3M2 12h20M5 7l-3 5 3 5m14-10 3 5-3 5"/></symbol>
+  </svg>
+
+  <header class="appbar">
+    <div class="shell appbar-inner">
+      <a class="brand" href="/" aria-label="Redis KV cache, início do laboratório">
+        <strong>Redis</strong>
+        <span><span class="brand-divider"></span><small>KV cache demo</small></span>
+      </a>
+      <nav class="appbar-actions" aria-label="Laboratório">
+        <span class="connection" data-state="pending" id="connection" title="Verificando conexão">
+          <span class="connection-dot"></span><span id="connection-text">Redis local</span>
+        </span>
+        <button class="button button-outline architecture-button" type="button" id="architecture-button">
+          <svg class="icon"><use href="#i-grid"></use></svg><span>Arquitetura</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell main">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow"><span></span> LABORATÓRIO DE INFERÊNCIA</p>
+        <h1 id="page-title">KV cache entre sessões</h1>
+        <p class="intro-description">Gabriel investiga um alerta do APM. A fábrica de software recebe o diagnóstico e uma nova evidência, com o mesmo prefixo no Redis.</p>
+      </div>
+      <div class="intro-actions">
+        <button class="button button-outline" id="reset-button" type="button">
+          <svg class="icon"><use href="#i-reset"></use></svg> Reiniciar
+        </button>
+      </div>
+    </section>
+
+    <ol class="journey" aria-label="Etapas do laboratório">
+      <li class="journey-step" data-step="0" aria-current="step">
+        <span class="step-index">1</span><span class="step-content"><strong>Triagem no APM</strong><small>Gabriel · worker A</small></span>
+        <span class="step-value">—</span>
+      </li>
+      <li class="journey-step" data-step="1">
+        <span class="step-index">2</span><span class="step-content"><strong>Handoff para a engenharia</strong><small>Engenharia · worker B</small></span>
+        <span class="step-value">—</span>
+      </li>
+    </ol>
+
+    <div class="workspace">
+      <section class="panel control-panel" aria-labelledby="controls-title">
+        <div class="panel-header">
+          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-terminal"></use></svg></span><h2 id="controls-title">Composição do prompt</h2></div>
+          <span class="tenant">Incidente de checkout</span>
+        </div>
+        <div class="request-form">
+          <div class="session-meta">
+            <div><span>Sessão</span><strong id="session-name">Gabriel</strong></div>
+            <span class="badge" id="session-worker">Worker A</span>
+          </div>
+          <section class="prefix-card" aria-labelledby="context-heading">
+            <div class="prefix-header">
+              <h3 id="context-heading" title="Contexto enviado ao modelo no início do prompt.">Contexto compartilhado</h3>
+              <span class="context-size" id="prefix-size">Prefixo</span>
+            </div>
+            <ul class="context-sections" id="context-sections">
+              <li><strong>Instruções do agente</strong></li>
+              <li><strong>Memória da operação</strong></li>
+              <li><strong>Playbook de checkout</strong></li>
+              <li><strong>Snapshot do APM</strong></li>
+            </ul>
+            <div class="prefix-question">
+              <span>Pergunta da triagem</span>
+              <p id="triage-question">Carregando o incidente…</p>
+            </div>
+            <p class="prefix-state" id="prefix-state">Contexto e pergunta inicial formam o prefixo.</p>
+          </section>
+          <details class="previous-question" id="previous-answer" hidden>
+            <summary>Diagnóstico do worker A</summary>
+            <p id="previous-text"></p>
+          </details>
+          <section class="evidence-field" id="evidence-field" aria-labelledby="evidence-heading" hidden>
+            <h3 class="field-label" id="evidence-heading">Nova evidência · rollback</h3>
+            <p id="evidence-text" class="question-text"></p>
+          </section>
+          <section class="question-field" id="handoff-field" aria-labelledby="question-heading" hidden>
+            <h3 class="field-label" id="question-heading">Nova pergunta · engenharia</h3>
+            <p id="handoff-question" class="question-text"></p>
+          </section>
+          <button class="button button-hero send-button" type="button" id="generate-button">
+            <svg class="icon"><use href="#i-play"></use></svg> <span id="generate-label">Investigar no worker A</span>
+          </button>
+          <button class="button button-hero send-button" type="button" id="next-button" hidden>
+            <span id="next-label">Continuar no worker B</span><svg class="icon"><use href="#i-chevron"></use></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="panel inference-panel" aria-labelledby="inference-title">
+        <div class="panel-header">
+          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-chip"></use></svg></span><h2 id="inference-title">Execução</h2></div>
+          <span id="cache-status" class="badge" data-source="idle">Pronto</span>
+        </div>
+        <div id="route" class="route" aria-label="Caminho da requisição no laboratório">
+          <div class="route-node" data-node="request">
+            <svg class="icon"><use href="#i-terminal"></use></svg><span><strong>Requisição</strong><small id="route-session">Sessão Gabriel</small></span>
+          </div>
+          <span class="route-link" data-link="request"></span>
+          <div class="route-node" data-node="model">
+            <svg class="icon"><use href="#i-chip"></use></svg><span><strong id="route-worker">Worker A</strong><small id="route-process">Modelo local · CPU</small></span>
+          </div>
+          <span class="route-link" data-link="cache"></span>
+          <div class="route-node" data-node="cache">
+            <svg class="icon"><use href="#i-database"></use></svg><span><strong id="route-cache">Redis</strong><small id="route-cache-caption">KV compartilhado</small></span>
+          </div>
+        </div>
+        <div class="metric-grid" aria-label="Métricas da requisição">
+          <div class="metric"><span>Primeiro token</span><strong id="ttft">—</strong><small>TTFT</small></div>
+          <div class="metric"><span>Tokens calculados</span><strong id="prefill">—</strong><small>prefill</small></div>
+          <div class="metric metric-reuse"><span>Tokens reutilizados</span><strong id="reused">—</strong><small id="reuse-note">prefixo recuperado</small></div>
+          <div class="metric"><span>Bytes no Redis</span><strong id="bytes">—</strong><small id="redis-note">leitura ou escrita</small></div>
+        </div>
+        <div class="response-area">
+          <div class="response-heading"><h3>Resposta ao vivo</h3><span class="clock-status" id="output-count">Sem geração</span></div>
+          <div class="response-surface" id="response-surface" role="region" aria-label="Texto gerado" tabindex="0">
+            <p id="output-empty">Execute uma requisição para acompanhar a geração.</p>
+            <p id="output" hidden></p>
+          </div>
+          <div class="kv-key" id="key-row" hidden>
+            <span class="key-label">Chave Redis</span><code id="key-value"></code>
+            <button class="icon-button" type="button" id="copy-key" aria-label="Copiar chave Redis" title="Copiar chave Redis">
+              <svg class="icon"><use href="#i-copy"></use></svg>
+            </button>
+          </div>
+        </div>
+        <p class="execution-status" id="run-status" role="status">Pronto para investigar o alerta com o Gabriel.</p>
+      </section>
+    </div>
+
+    <section class="panel history-panel" aria-labelledby="history-title">
+      <div class="panel-header">
+        <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-clock"></use></svg></span><h2 id="history-title">O que aconteceu</h2></div>
+        <span class="comparison" id="comparison">Medido nesta execução</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Execução</th><th>Sessão</th><th>Redis</th><th>Prefill</th><th>Reuso</th><th>Primeiro token</th></tr></thead>
+          <tbody id="history-body"><tr class="empty-row"><td colspan="6">As execuções aparecem aqui depois de cada resposta.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <footer class="footer"><span id="runtime-label">PyTorch · CPU · workers locais</span><span>Dados sintéticos · demonstração local</span></footer>
+  </main>
+
+  <dialog id="architecture-dialog" aria-labelledby="architecture-title">
+    <div class="panel-header">
+      <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-grid"></use></svg></span><h2 id="architecture-title">Do laboratório à produção</h2></div>
+      <form method="dialog"><button class="icon-button" type="submit" aria-label="Fechar arquitetura"><svg class="icon"><use href="#i-close"></use></svg></button></form>
+    </div>
+    <div class="architecture-content">
+      <p>Neste roteiro, o worker B recupera o início do prompt do Redis. O diagnóstico de A, a evidência do rollback e a pergunta de engenharia chegam depois desse prefixo.</p>
+
+      <div class="architecture-path" aria-label="Caminho da geração e caminho opcional do cache">
+        <div><span>Aplicação</span><b aria-hidden="true">→</b><span>Gateway opcional</span><b aria-hidden="true">→</b><strong>vLLM</strong><b aria-hidden="true">→</b><span>GPU</span></div>
+        <div><strong>vLLM</strong><b aria-hidden="true">↔</b><span>LMCache</span><b aria-hidden="true">↔</b><span>Redis / Redis Cloud</span></div>
+      </div>
+      <ol class="architecture-flow">
+        <li><strong>Gateway</strong><span>Um gateway como LiteLLM encaminha a requisição ao modelo.</span></li>
+        <li><strong>vLLM</strong><span>Executa o modelo na GPU e mantém o KV ativo durante a geração.</span></li>
+        <li><strong>LMCache</strong><span>Identifica os blocos do prefixo e recupera os tensores compatíveis.</span></li>
+        <li><strong>Redis</strong><span>Guarda os bytes de K/V para outra réplica recuperar.</span></li>
+      </ol>
+      <p class="architecture-note"><strong>Neste laboratório</strong> Dois processos Transformers em CPU executam o mesmo modelo. Uma chave Redis guarda os tensores do prefixo compartilhado. Em produção, vLLM e LMCache podem trabalhar com blocos do prefixo.</p>
+      <p class="architecture-note"><strong>Trechos fora do prefixo</strong> O CacheBlend do LMCache é um modo separado que reaproveita trechos repetidos no meio do prompt com recomputação seletiva.</p>
+    </div>
+  </dialog>
+</body>
+</html>

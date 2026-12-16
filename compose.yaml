@@ -1,0 +1,38 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--port", "${REDIS_INTERNAL_PORT:-6380}", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:${REDIS_INTERNAL_PORT:-6380}"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "${REDIS_INTERNAL_PORT:-6380}", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  app:
+    build: .
+    init: true
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:${REDIS_INTERNAL_PORT:-6380}/0}"
+      DEMO_THREADS: "${DEMO_THREADS:-2}"
+      DEMO_TRACE_ROWS: "${DEMO_TRACE_ROWS:-8}"
+      DEMO_DTYPE: "${DEMO_DTYPE:-float32}"
+      OMP_NUM_THREADS: "${DEMO_THREADS:-2}"
+      OPENBLAS_NUM_THREADS: "${DEMO_THREADS:-2}"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    volumes:
+      - "model-cache:/model-cache"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/api/status', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5m
+
+volumes:
+  model-cache:
