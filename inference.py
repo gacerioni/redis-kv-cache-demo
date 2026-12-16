@@ -14,6 +14,10 @@ CACHE_TTL_SECONDS = 600
 TRIAGE_QUESTION = (
     "Que erro o APM registrou às 09:46 após o deploy? Responda somente com o nome e o código do erro."
 )
+FOLLOWUP_QUESTION = (
+    "O snapshot inicial indica provedor de pagamento normal ou indisponível? "
+    "Responda somente com uma dessas palavras."
+)
 NEW_EVIDENCE = (
     "Às 10:02 a engenharia executou o rollback do checkout. "
     "O volume de erros HTTP 503 voltou ao nível normal."
@@ -67,11 +71,19 @@ def checkpoint_prompt():
     )
 
 
-def prompt_suffix(step, previous_answer):
+def prompt_suffix(step, previous_answer, followup_answer=None):
     if step == "triage":
         return ASSISTANT_HEADER
+
+    history = f"{ASSISTANT_HEADER}{previous_answer}<|im_end|>\n"
+    followup_turn = f"<|im_start|>user\n{FOLLOWUP_QUESTION}<|im_end|>\n"
+    if step == "followup":
+        return f"{history}{followup_turn}{ASSISTANT_HEADER}"
+    if followup_answer is not None:
+        history += f"{followup_turn}{ASSISTANT_HEADER}{followup_answer}<|im_end|>\n"
+
     return (
-        f"{ASSISTANT_HEADER}{previous_answer}<|im_end|>\n"
+        f"{history}"
         f"<|im_start|>user\nNova evidência: {NEW_EVIDENCE}\n\n"
         f"{HANDOFF_QUESTION}<|im_end|>\n{ASSISTANT_HEADER}"
     )
@@ -215,16 +227,21 @@ class Inference:
             emitted = text
             prompt = [token]
 
-    def tokens(self, mode, step, previous_answer, max_tokens, namespace, worker):
+    def tokens(self, mode, step, previous_answer, followup_answer, max_tokens, namespace, worker):
         with self.torch.inference_mode():
-            yield from self.generate(mode, step, previous_answer, max_tokens, namespace, worker)
+            yield from self.generate(
+                mode, step, previous_answer, followup_answer, max_tokens, namespace, worker
+            )
 
-    def generate(self, mode, step, previous_answer, max_tokens, namespace, worker):
+    def generate(self, mode, step, previous_answer, followup_answer, max_tokens, namespace, worker):
         from transformers import DynamicCache
 
         started = perf_counter()
         yield stage("request", worker=worker, pid=getpid(), step=step)
-        suffix_ids = self.tokenizer.encode(prompt_suffix(step, previous_answer), add_special_tokens=False)
+        suffix_ids = self.tokenizer.encode(
+            prompt_suffix(step, previous_answer, followup_answer),
+            add_special_tokens=False,
+        )
         key = cache_key(namespace, self.fingerprint) if mode == "redis" else None
         source = "miss" if key else "off"
         prefix_cache = None

@@ -14,14 +14,17 @@ from uuid import uuid4
 import json
 import os
 
+from anyio import CancelScope
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 from redis import RedisError
+from starlette.concurrency import run_in_threadpool
 
 from inference import (
     CONTEXT_SECTIONS,
+    FOLLOWUP_QUESTION,
     HANDOFF_QUESTION,
     MODEL,
     MODEL_REVISION,
@@ -96,18 +99,26 @@ app = FastAPI(title="Redis KV Cache Lab", lifespan=lifespan)
 
 
 class Generation(BaseModel):
-    step: Literal["triage", "handoff"]
+    step: Literal["triage", "followup", "handoff"]
     mode: Literal["off", "redis"] = "redis"
     previous_answer: str | None = Field(default=None, max_length=1200)
+    followup_answer: str | None = Field(default=None, max_length=1200)
     max_tokens: int = Field(default=64, ge=8, le=100)
 
     @model_validator(mode="after")
-    def validate_handoff(self):
-        if self.step == "handoff":
-            if self.previous_answer is None or not self.previous_answer.strip():
-                raise ValueError("A passagem requer a resposta da triagem.")
-            if "<|im_start|>" in self.previous_answer or "<|im_end|>" in self.previous_answer:
-                raise ValueError("A resposta da triagem contém delimitadores de conversa.")
+    def validate_history(self):
+        if self.step != "triage" and self.previous_answer is None:
+            raise ValueError("Esta etapa requer a resposta da triagem.")
+        for label, answer in (
+            ("triagem", self.previous_answer),
+            ("pergunta complementar", self.followup_answer),
+        ):
+            if answer is None:
+                continue
+            if not answer.strip():
+                raise ValueError(f"A resposta da {label} está vazia.")
+            if "<|im_start|>" in answer or "<|im_end|>" in answer:
+                raise ValueError(f"A resposta da {label} contém delimitadores de conversa.")
         return self
 
 
@@ -127,6 +138,7 @@ def status():
         "context_sections": [{"label": label, "excerpt": excerpt} for label, excerpt in CONTEXT_SECTIONS],
         "scenario": {
             "triage_question": TRIAGE_QUESTION,
+            "followup_question": FOLLOWUP_QUESTION,
             "handoff_question": HANDOFF_QUESTION,
             "new_evidence": NEW_EVIDENCE,
         },
@@ -166,10 +178,38 @@ def exchange(worker, request):
                     break
 
 
+class WorkerStreamingResponse(StreamingResponse):
+    def __init__(self, events, **kwargs):
+        self._events = events
+        self._stream_lock = Lock()
+        super().__init__(self._stream_events(), **kwargs)
+
+    def _next_event(self):
+        with self._stream_lock:
+            return next(self._events, None)
+
+    async def _stream_events(self):
+        while (event := await run_in_threadpool(self._next_event)) is not None:
+            yield event
+
+    def _close_events(self):
+        # Also wait for an in-flight next() if the HTTP task was cancelled.
+        with self._stream_lock:
+            self._events.close()
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Closing runs the pipe drain and releases the worker lock.
+            with CancelScope(shield=True):
+                await run_in_threadpool(self._close_events)
+
+
 @app.post("/api/generate")
 def generate(request: Generation):
-    worker = app.state.workers["A" if request.step == "triage" else "B"]
-    return StreamingResponse(
+    worker = app.state.workers["B" if request.step == "handoff" else "A"]
+    return WorkerStreamingResponse(
         exchange(worker, request.model_dump()),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},

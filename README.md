@@ -1,6 +1,6 @@
 # Redis como KV cache de inferência
 
-Veja duas sessões em workers diferentes compartilhar o KV cache de um prefixo no Redis. O segundo worker recebe uma nova evidência e uma nova pergunta, recupera o que o primeiro já calculou e gera a própria resposta em tempo real.
+Acompanhe três perguntas no mesmo incidente de checkout. Gabriel faz a triagem e o acompanhamento no worker A. A Engenharia assume o ticket no worker B. Os dois processos compartilham pelo Redis o KV do contexto inicial.
 
 ## Rodar a demo
 
@@ -16,20 +16,23 @@ Abra [127.0.0.1:8080](http://127.0.0.1:8080) quando a API estiver pronta. O Redi
 
 ## O que mostrar
 
-1. Clique em **Investigar no worker A**. Gabriel abre a triagem do APM sobre erros `HTTP 503` depois de um deploy. O worker calcula o prompt inicial, grava o estado de atenção no Redis e transmite os tokens da resposta.
-2. Clique em **Continuar no worker B**. A Engenharia recebe o diagnóstico, a evidência do rollback e uma nova pergunta. Outro processo recupera a mesma chave no Redis, processa a parte nova do prompt e gera sua resposta.
-3. Compare **Tokens calculados** e **Tokens reutilizados**. Abra a seção **Diagnóstico do worker A** para ver como a primeira resposta entrou no novo prompt. Use **Reiniciar** para refazer o roteiro com o cache da demo vazio.
+1. Clique em **Começar a triagem**. Assim que a pergunta aparecer, envie para o worker A. O modelo identifica o `HTTP 503` e grava no Redis o KV do prefixo inicial.
+2. Prepare a pergunta sobre o provedor de pagamento. Gabriel continua no worker A, que recupera o KV da mesma chave e processa a nova parte da conversa.
+3. Prepare o handoff para a Engenharia. O worker B recebe as respostas anteriores, a evidência do rollback e a pergunta sobre o que testar antes de reimplantar. Ele lê o mesmo prefixo no Redis e gera a própria resposta.
+
+Cada pergunta aparece sendo digitada e espera seu envio. No fim, **Ver resumo da jornada** mostra a gravação inicial e as duas leituras. Use **Reiniciar** para repetir o roteiro desde a triagem.
 
 ```text
-Worker A  [contexto operacional + pergunta da triagem] → diagnóstico
-Worker B  [mesmo prefixo] [diagnóstico + evidência nova + pergunta] → próximo passo
-               ↑
-          KV via Redis
+Gabriel · A     [contexto operacional + pergunta inicial]
+Gabriel · A     [mesmo prefixo] [resposta inicial + pergunta de acompanhamento]
+Engenharia · B  [mesmo prefixo] [histórico do ticket + rollback + pergunta nova]
+                      ↑
+                 KV via Redis
 ```
 
 Os valores gravados são os tensores K e V que o modelo calculou para o prefixo de entrada. A chave inclui um hash dos IDs dos tokens. O Redis guarda os tensores como binário `safetensors`, com TTL de 10 minutos. Dentro de cada geração, o próprio worker mantém o KV ativo em memória enquanto produz os próximos tokens.
 
-**Primeiro token** mostra o TTFT medido no worker. Inclui o caminho de leitura do cache e o `prefill` necessário quando aplicáveis. A tela compara dois prompts distintos. Para medir o efeito do cache no mesmo prompt, envie `POST /api/generate` com `step: "handoff"` duas vezes, mantendo `previous_answer` e `max_tokens` iguais. Compare `mode: "off"` com `mode: "redis"` depois de rodar a triagem. O evento `done` traz as métricas. A latência do laboratório é uma medição local em CPU.
+**Primeiro token** mostra o TTFT medido no worker. A medição inclui a leitura do cache e o `prefill` quando aplicáveis. Para medir o efeito do cache no mesmo prompt, envie `POST /api/generate` com `step: "handoff"` duas vezes após a triagem. Mantenha `previous_answer`, `followup_answer` e `max_tokens` iguais. Compare `mode: "off"` com `mode: "redis"` usando as métricas no evento `done`. A latência do laboratório é medida em CPU.
 
 ## Configuração
 

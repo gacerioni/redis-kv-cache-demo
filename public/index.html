@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Redis · Laboratório de KV cache</title>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script type="module" src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=journey-3">
+  <script type="module" src="/static/app.js?v=journey-3"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -27,7 +27,7 @@
 
   <header class="appbar">
     <div class="shell appbar-inner">
-      <a class="brand" href="/" aria-label="Redis KV cache, início do laboratório">
+      <a class="brand" href="/" aria-label="Redis KV cache demo, início do laboratório">
         <strong>Redis</strong>
         <span><span class="brand-divider"></span><small>KV cache demo</small></span>
       </a>
@@ -46,8 +46,8 @@
     <section class="intro" aria-labelledby="page-title">
       <div>
         <p class="eyebrow"><span></span> LABORATÓRIO DE INFERÊNCIA</p>
-        <h1 id="page-title">KV cache entre sessões</h1>
-        <p class="intro-description">Gabriel investiga um alerta do APM. A fábrica de software recebe o diagnóstico e uma nova evidência, com o mesmo prefixo no Redis.</p>
+        <h1 id="page-title">KV cache no mesmo ticket</h1>
+        <p class="intro-description">Do alerta no APM ao próximo passo da engenharia, com o mesmo contexto de checkout no Redis.</p>
       </div>
       <div class="intro-actions">
         <button class="button button-outline" id="reset-button" type="button">
@@ -56,13 +56,17 @@
       </div>
     </section>
 
-    <ol class="journey" aria-label="Etapas do laboratório">
+    <ol class="journey" aria-label="Etapas do incidente">
       <li class="journey-step" data-step="0" aria-current="step">
-        <span class="step-index">1</span><span class="step-content"><strong>Triagem no APM</strong><small>Gabriel · worker A</small></span>
+        <span class="step-index">1</span><span class="step-content"><strong>Triagem do alerta</strong><small>Gabriel · worker A</small></span>
         <span class="step-value">—</span>
       </li>
       <li class="journey-step" data-step="1">
-        <span class="step-index">2</span><span class="step-content"><strong>Handoff para a engenharia</strong><small>Engenharia · worker B</small></span>
+        <span class="step-index">2</span><span class="step-content"><strong>Provedor de pagamento</strong><small>Gabriel · worker A</small></span>
+        <span class="step-value">—</span>
+      </li>
+      <li class="journey-step" data-step="2">
+        <span class="step-index">3</span><span class="step-content"><strong>Decisão após o rollback</strong><small>Engenharia · worker B</small></span>
         <span class="step-value">—</span>
       </li>
     </ol>
@@ -70,19 +74,41 @@
     <div class="workspace">
       <section class="panel control-panel" aria-labelledby="controls-title">
         <div class="panel-header">
-          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-terminal"></use></svg></span><h2 id="controls-title">Composição do prompt</h2></div>
-          <span class="tenant">Incidente de checkout</span>
+          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-terminal"></use></svg></span><h2 id="controls-title">Incidente de checkout</h2></div>
+          <span class="tenant">Roteiro do ticket</span>
         </div>
         <div class="request-form">
           <div class="session-meta">
             <div><span>Sessão</span><strong id="session-name">Gabriel</strong></div>
             <span class="badge" id="session-worker">Worker A</span>
           </div>
-          <section class="prefix-card" aria-labelledby="context-heading">
-            <div class="prefix-header">
-              <h3 id="context-heading" title="Contexto enviado ao modelo no início do prompt.">Contexto compartilhado</h3>
-              <span class="context-size" id="prefix-size">Prefixo</span>
+          <section class="evidence-field" id="evidence-field" aria-labelledby="evidence-heading" hidden>
+            <h3 class="field-label" id="evidence-heading">Nova evidência · rollback</h3>
+            <p id="evidence-text" class="question-text"></p>
+          </section>
+          <section class="question-field" id="question-field" aria-labelledby="question-heading" tabindex="-1">
+            <div class="question-heading">
+              <h3 id="question-heading">Pergunta da triagem</h3>
+              <span class="question-stage" id="question-stage">APM</span>
             </div>
+            <p class="question-text" id="question-visual" aria-hidden="true">Comece a triagem para revelar a pergunta.</p>
+            <p class="sr-only" id="question-text" aria-live="polite"></p>
+          </section>
+          <button class="button button-hero send-button" type="button" id="generate-button">
+            <svg class="icon"><use href="#i-play"></use></svg> <span id="generate-label">Começar a triagem</span>
+          </button>
+          <button class="button button-hero send-button" type="button" id="next-button" hidden>
+            <span id="next-label">Preparar próxima pergunta</span><svg class="icon"><use href="#i-chevron"></use></svg>
+          </button>
+          <section class="ticket-history" id="ticket-history" aria-labelledby="ticket-history-heading" hidden>
+            <h3 id="ticket-history-heading">Respostas anteriores no ticket</h3>
+            <div id="ticket-answers"></div>
+          </section>
+          <details class="prefix-card" aria-labelledby="context-heading" id="prefix-details">
+            <summary class="prefix-header">
+              <strong id="context-heading">Prefixo compartilhado</strong>
+              <span class="context-size" id="prefix-size">Contexto</span>
+            </summary>
             <ul class="context-sections" id="context-sections">
               <li><strong>Instruções do agente</strong></li>
               <li><strong>Memória da operação</strong></li>
@@ -90,35 +116,16 @@
               <li><strong>Snapshot do APM</strong></li>
             </ul>
             <div class="prefix-question">
-              <span>Pergunta da triagem</span>
+              <span>Pergunta original da triagem</span>
               <p id="triage-question">Carregando o incidente…</p>
             </div>
-            <p class="prefix-state" id="prefix-state">Contexto e pergunta inicial formam o prefixo.</p>
-          </section>
-          <details class="previous-question" id="previous-answer" hidden>
-            <summary>Diagnóstico do worker A</summary>
-            <p id="previous-text"></p>
           </details>
-          <section class="evidence-field" id="evidence-field" aria-labelledby="evidence-heading" hidden>
-            <h3 class="field-label" id="evidence-heading">Nova evidência · rollback</h3>
-            <p id="evidence-text" class="question-text"></p>
-          </section>
-          <section class="question-field" id="handoff-field" aria-labelledby="question-heading" hidden>
-            <h3 class="field-label" id="question-heading">Nova pergunta · engenharia</h3>
-            <p id="handoff-question" class="question-text"></p>
-          </section>
-          <button class="button button-hero send-button" type="button" id="generate-button">
-            <svg class="icon"><use href="#i-play"></use></svg> <span id="generate-label">Investigar no worker A</span>
-          </button>
-          <button class="button button-hero send-button" type="button" id="next-button" hidden>
-            <span id="next-label">Continuar no worker B</span><svg class="icon"><use href="#i-chevron"></use></svg>
-          </button>
         </div>
       </section>
 
       <section class="panel inference-panel" aria-labelledby="inference-title">
         <div class="panel-header">
-          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-chip"></use></svg></span><h2 id="inference-title">Execução</h2></div>
+          <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-chip"></use></svg></span><h2 id="inference-title" tabindex="-1">O que a inferência fez</h2></div>
           <span id="cache-status" class="badge" data-source="idle">Pronto</span>
         </div>
         <div id="route" class="route" aria-label="Caminho da requisição no laboratório">
@@ -134,6 +141,11 @@
             <svg class="icon"><use href="#i-database"></use></svg><span><strong id="route-cache">Redis</strong><small id="route-cache-caption">KV compartilhado</small></span>
           </div>
         </div>
+        <ol class="run-phases" aria-label="Eventos da execução">
+          <li data-phase="lookup"><span>Redis</span><strong id="phase-lookup">Aguardando</strong></li>
+          <li data-phase="prefill"><span>Prefill</span><strong id="phase-prefill">Aguardando</strong></li>
+          <li data-phase="decode"><span>Geração</span><strong id="phase-decode">Aguardando</strong></li>
+        </ol>
         <div class="metric-grid" aria-label="Métricas da requisição">
           <div class="metric"><span>Primeiro token</span><strong id="ttft">—</strong><small>TTFT</small></div>
           <div class="metric"><span>Tokens calculados</span><strong id="prefill">—</strong><small>prefill</small></div>
@@ -145,6 +157,10 @@
           <div class="response-surface" id="response-surface" role="region" aria-label="Texto gerado" tabindex="0">
             <p id="output-empty">Execute uma requisição para acompanhar a geração.</p>
             <p id="output" hidden></p>
+          </div>
+          <div class="token-strip" id="token-strip" hidden>
+            <span>Tokens emitidos</span>
+            <div class="tokens" id="token-ledger" role="region" aria-label="Fragmentos e IDs dos tokens emitidos" tabindex="0"></div>
           </div>
           <div class="kv-key" id="key-row" hidden>
             <span class="key-label">Chave Redis</span><code id="key-value"></code>
@@ -159,10 +175,10 @@
 
     <section class="panel history-panel" aria-labelledby="history-title">
       <div class="panel-header">
-        <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-clock"></use></svg></span><h2 id="history-title">O que aconteceu</h2></div>
+        <div class="panel-title"><span class="panel-icon"><svg class="icon"><use href="#i-clock"></use></svg></span><h2 id="history-title" tabindex="-1">O que aconteceu</h2></div>
         <span class="comparison" id="comparison">Medido nesta execução</span>
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll" role="region" aria-label="Histórico de execuções" tabindex="0">
         <table>
           <thead><tr><th>Execução</th><th>Sessão</th><th>Redis</th><th>Prefill</th><th>Reuso</th><th>Primeiro token</th></tr></thead>
           <tbody id="history-body"><tr class="empty-row"><td colspan="6">As execuções aparecem aqui depois de cada resposta.</td></tr></tbody>
@@ -178,7 +194,7 @@
       <form method="dialog"><button class="icon-button" type="submit" aria-label="Fechar arquitetura"><svg class="icon"><use href="#i-close"></use></svg></button></form>
     </div>
     <div class="architecture-content">
-      <p>Neste roteiro, o worker B recupera o início do prompt do Redis. O diagnóstico de A, a evidência do rollback e a pergunta de engenharia chegam depois desse prefixo.</p>
+      <p>O worker A grava o prefixo da triagem e o recupera na consulta sobre o provedor. O worker B lê a mesma chave e recebe as respostas do ticket, a evidência do rollback e a pergunta de engenharia depois do prefixo.</p>
 
       <div class="architecture-path" aria-label="Caminho da geração e caminho opcional do cache">
         <div><span>Aplicação</span><b aria-hidden="true">→</b><span>Gateway opcional</span><b aria-hidden="true">→</b><strong>vLLM</strong><b aria-hidden="true">→</b><span>GPU</span></div>

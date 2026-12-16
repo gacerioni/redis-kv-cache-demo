@@ -6,16 +6,21 @@ const stepNodes = [...document.querySelectorAll("[data-step]")];
 
 const steps = [
   {
-    id: "triage", worker: "A", session: "Gabriel", expected: "miss", title: "Triagem no APM",
-    action: "Investigar no worker A",
-    prefixState: "Contexto e pergunta inicial formam o prefixo.",
-    result: "O worker A diagnosticou o alerta e gravou o KV do prefixo inicial.",
+    id: "triage", questionField: "triage_question", worker: "A", session: "Gabriel",
+    expected: "miss", title: "Triagem do alerta", questionLabel: "Pergunta da triagem", topic: "Alerta do APM",
+    result: "O worker A gravou no Redis o contexto e a pergunta da triagem.",
   },
   {
-    id: "handoff", worker: "B", session: "Engenharia", expected: "redis", title: "Handoff para a engenharia",
-    action: "Continuar no worker B",
-    prefixState: "O mesmo prefixo acompanha o handoff para B.",
-    result: "O worker B recuperou a chave original. Processou o diagnóstico de A, a evidência e a nova pergunta.",
+    id: "followup", questionField: "followup_question", worker: "A", session: "Gabriel",
+    expected: "redis", title: "Provedor de pagamento", questionLabel: "Nova pergunta do Gabriel", topic: "Mesmo ticket",
+    prepare: "Preparar pergunta sobre o provedor",
+    result: "Gabriel mudou a pergunta. O worker A recuperou o prefixo já gravado.",
+  },
+  {
+    id: "handoff", questionField: "handoff_question", worker: "B", session: "Engenharia",
+    expected: "redis", title: "Decisão após o rollback", questionLabel: "Nova pergunta da engenharia", topic: "Outro worker",
+    prepare: "Preparar handoff para a engenharia",
+    result: "O worker B recuperou a mesma chave e processou as respostas do ticket, a evidência e a nova pergunta.",
   },
 ];
 const outdatedMessage = "Reinicie a demo no terminal para carregar o novo roteiro.";
@@ -29,7 +34,12 @@ const bytes = (value) => {
   return value >= 1048576 ? `${number(value / 1048576)} MiB` : `${number(value / 1024)} KiB`;
 };
 
-const state = { index: 0, busy: false, needsReset: true, current: null, history: [], scenario: null, protocolReady: null };
+const state = {
+  index: 0, busy: false, needsReset: true, current: null, history: [], scenario: null, protocolReady: null,
+  reveal: "idle", typingFrame: 0, revealedQuestion: "",
+};
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const narrowLayout = window.matchMedia("(max-width: 780px)");
 const currentStep = () => steps[state.index];
 const isLast = () => state.index === steps.length - 1;
 
@@ -46,7 +56,7 @@ function badge(source, label = sources[source] || "Pronto") {
 }
 
 async function endpoint(path, data) {
-  const response = await fetch(path, data === undefined ? undefined : {
+  const response = await fetch(path, data === undefined ? { cache: "no-store" } : {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -67,17 +77,17 @@ async function status({ report = false } = {}) {
   try {
     const result = await (await endpoint("/api/status")).json();
     connection.dataset.state = result.redis_connected ? "online" : "offline";
-    connection.title = result.redis_target || "Redis local";
+    connection.title = result.redis_target || "Redis";
     byId("connection-text").textContent = result.redis_connected ? "Redis conectado" : "Redis indisponível";
     if (result.model) {
-      byId("runtime-label").textContent = `${result.model.split("/").pop()} · CPU · workers locais`;
+      byId("runtime-label").textContent = `${result.model.split("/").pop()} · PyTorch · CPU · workers locais`;
     }
     if (Number.isInteger(result.prefix_tokens) && result.prefix_tokens > 0) {
       byId("prefix-size").textContent = `${number(result.prefix_tokens)} tokens`;
     }
     if (Array.isArray(result.context_sections)) showContext(result.context_sections);
     const scenario = result.scenario;
-    state.protocolReady = ["triage_question", "handoff_question", "new_evidence"].every(
+    state.protocolReady = [...steps.map((step) => step.questionField), "new_evidence"].every(
       (field) => typeof scenario?.[field] === "string" && scenario[field].trim().length > 0
     );
     if (!state.protocolReady) {
@@ -102,7 +112,6 @@ function showScenario() {
   const scenario = state.scenario;
   byId("triage-question").textContent = scenario?.triage_question || "Carregando o incidente…";
   byId("evidence-text").textContent = scenario?.new_evidence || "";
-  byId("handoff-question").textContent = scenario?.handoff_question || "";
 }
 
 function showContext(sections) {
@@ -169,14 +178,85 @@ function showControls() {
   const retry = state.current?.retryable;
   const done = state.current?.complete && !retry;
   generate.hidden = Boolean(done);
-  byId("generate-label").textContent = retry ? "Tentar novamente" : currentStep().action;
-  generate.disabled = state.busy || state.protocolReady === false;
+  byId("generate-label").textContent = retry ? "Tentar novamente"
+    : state.reveal === "idle" ? "Começar a triagem"
+    : state.reveal === "typing" ? "Revelando pergunta…"
+    : `Enviar para o worker ${currentStep().worker}`;
+  generate.disabled = state.busy || state.reveal === "typing" || state.protocolReady === false;
   next.hidden = !done;
   next.disabled = state.busy || state.protocolReady === false;
-  const resetAction = done && (!state.current.matched || isLast());
-  const nextLabel = resetAction ? "Reiniciar" : steps[1].action;
-  byId("next-label").textContent = nextLabel;
+  byId("next-label").textContent = done && !state.current.matched ? "Reiniciar"
+    : isLast() ? "Ver resumo da jornada" : steps[state.index + 1].prepare;
   byId("reset-button").disabled = state.busy || state.protocolReady === false;
+}
+
+function focusOn(element, { scrollTarget = element, block = "nearest", desktop = false } = {}) {
+  element.focus({ preventScroll: true });
+  if (desktop || narrowLayout.matches) {
+    scrollTarget.scrollIntoView({ block, behavior: reducedMotion.matches ? "instant" : "smooth" });
+  }
+}
+
+function stopReveal() {
+  window.cancelAnimationFrame(state.typingFrame);
+  state.typingFrame = 0;
+}
+
+function setReveal(mode, text) {
+  state.reveal = mode;
+  byId("question-field").dataset.state = mode;
+  byId("question-visual").textContent = text;
+  byId("question-text").textContent = mode === "typing" ? "" : text;
+  showControls();
+}
+
+function revealQuestion() {
+  const text = state.scenario?.[currentStep().questionField];
+  if (!text) return;
+  stopReveal();
+  state.revealedQuestion = text;
+  const card = byId("question-field");
+  const handoff = currentStep().id === "handoff";
+  focusOn(card, { scrollTarget: handoff ? byId("evidence-field") : card, block: handoff ? "start" : "nearest" });
+  if (reducedMotion.matches) {
+    setReveal("ready", text);
+    return;
+  }
+  setReveal("typing", "");
+  const units = Array.from(text);
+  const duration = Math.min(2900, Math.max(1100, units.length * 22));
+  const started = performance.now();
+  const visual = byId("question-visual");
+  function frame(now) {
+    const progress = Math.min(1, (now - started) / duration);
+    visual.textContent = units.slice(0, Math.floor(progress * units.length)).join("");
+    if (progress < 1) {
+      state.typingFrame = window.requestAnimationFrame(frame);
+      return;
+    }
+    state.typingFrame = 0;
+    setReveal("ready", text);
+  }
+  state.typingFrame = window.requestAnimationFrame(frame);
+}
+
+function showTicketHistory() {
+  const answers = state.history.slice(0, state.index);
+  byId("ticket-history").hidden = answers.length === 0;
+  const entries = answers.map(({ step, answer }) => {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    const label = document.createElement("span");
+    const sample = document.createElement("strong");
+    const body = document.createElement("p");
+    label.textContent = step.title;
+    sample.textContent = answer.trim();
+    body.textContent = answer;
+    summary.append(label, sample);
+    details.append(summary, body);
+    return details;
+  });
+  byId("ticket-answers").replaceChildren(...entries);
 }
 
 function showJourney() {
@@ -192,30 +272,77 @@ function showJourney() {
   }
 }
 
-function loadStep() {
-  const step = currentStep();
-  state.current = null;
-  byId("session-name").textContent = step.session;
-  byId("session-worker").textContent = `Worker ${step.worker}`;
-  byId("prefix-state").textContent = step.prefixState;
-  showScenario();
-  const handoff = step.id === "handoff";
-  const previous = byId("previous-answer");
-  previous.hidden = !handoff;
-  previous.open = false;
-  byId("previous-text").textContent = handoff ? state.history[0]?.answer ?? "" : "";
-  byId("evidence-field").hidden = !handoff;
-  byId("handoff-field").hidden = !handoff;
+function clearOutput() {
   output.replaceChildren();
   output.hidden = true;
   byId("output-empty").hidden = false;
-  byId("output-empty").textContent = "Gere a resposta para acompanhar os tokens.";
+  byId("token-strip").hidden = true;
+  byId("token-ledger").replaceChildren();
+}
+
+function loadStep({ expose = false } = {}) {
+  const step = currentStep();
+  stopReveal();
+  state.revealedQuestion = "";
+  state.current = null;
+  byId("session-name").textContent = step.session;
+  byId("session-worker").textContent = `Worker ${step.worker}`;
+  byId("question-heading").textContent = step.questionLabel;
+  byId("question-stage").textContent = step.topic;
+  showScenario();
+  showTicketHistory();
+  byId("evidence-field").hidden = step.id !== "handoff";
+  byId("prefix-details").open = false;
+  clearOutput();
+  byId("output-empty").textContent = "A resposta aparece aqui depois do envio.";
   showMetrics();
   showRoute();
-  badge("idle");
+  showPhases();
+  badge("idle", "Pronto para enviar");
   showJourney();
-  showControls();
-  notify(step.id === "triage" ? "Pronto para investigar o alerta com o Gabriel." : "Preparando o handoff para a engenharia.");
+  notify(step.id === "triage" ? "Pronto para investigar o alerta com o Gabriel." : "Leia a pergunta e envie quando estiver pronto.");
+  setReveal("idle", "Comece a triagem para revelar a pergunta.");
+  if (expose) revealQuestion();
+}
+
+const phaseNodes = [...document.querySelectorAll("[data-phase]")];
+function showPhases(run) {
+  const phase = run?.phase;
+  const measure = run?.measure ?? {};
+  const labels = {
+    lookup: measure.source === "redis" ? "GET · prefixo encontrado"
+      : measure.redis_write_bytes > 0 ? "SET · prefixo gravado"
+      : phase === "lookup" ? "Consultando a chave"
+      : phase === "store" ? "Gravando o prefixo"
+      : measure.source === "miss" ? "Chave ausente" : "Aguardando",
+    prefill: phase === "prefill" ? (measure.source === "redis" ? "Processando o trecho novo" : "Processando entrada")
+      : ["decode", "store"].includes(phase) || run?.complete
+        ? (measure.source === "redis" ? "Só o trecho novo" : "Entrada processada") : "Aguardando",
+    decode: phase === "decode" && !run?.complete ? "Tokens chegando"
+      : phase === "store" || run?.complete ? "Resposta gerada" : "Aguardando",
+  };
+  for (const node of phaseNodes) {
+    const id = node.dataset.phase;
+    const active = phase === id && !run?.complete || id === "lookup" && phase === "store" && !run?.complete;
+    const complete = id === "lookup" ? measure.source === "redis" || measure.redis_write_bytes > 0
+      : id === "prefill" ? ["decode", "store"].includes(phase) || run?.complete
+      : phase === "store" || run?.complete;
+    node.dataset.state = active ? "active" : complete ? "done" : "idle";
+    byId(`phase-${id}`).textContent = labels[id];
+  }
+}
+
+function addTokenChip(event) {
+  if (event.terminal || !Number.isInteger(event.token_id)) return;
+  const ledger = byId("token-ledger");
+  const chip = document.createElement("code");
+  chip.className = "token-chip";
+  const fragment = typeof event.text === "string" ? event.text.trim() : "";
+  chip.textContent = fragment || event.token_id;
+  chip.title = fragment ? `Token ${event.token_id} · ${fragment}` : `Token ${event.token_id}`;
+  ledger.append(chip);
+  byId("token-strip").hidden = false;
+  ledger.scrollLeft = ledger.scrollWidth;
 }
 
 function applyEvent(run, event) {
@@ -230,6 +357,7 @@ function applyEvent(run, event) {
     }
     showRoute(run, run.phase);
     showMetrics(run);
+    showPhases(run);
     if (event.phase === "decode") notify("Gerando com KV desta resposta.");
     else if (event.message) notify(event.message);
     return;
@@ -239,13 +367,15 @@ function applyEvent(run, event) {
     const stored = event.type === "done" && run.measure.source === "miss"
       && (run.measure.redis_write_bytes ?? run.measure.redis_bytes) > 0 && !run.redisWarning;
     badge(stored ? "stored" : run.measure.source);
+    if (event.type === "done") run.complete = true;
     showMetrics(run);
     showRoute(run, run.phase);
-    if (event.type === "done") run.complete = true;
+    showPhases(run);
     return;
   }
   if (event.type === "token") {
     if (!event.terminal) run.outputCount += 1;
+    addTokenChip(event);
     if (typeof event.text === "string" && event.text.length > 0) {
       run.answer += event.text;
       byId("output-empty").hidden = true;
@@ -291,7 +421,7 @@ function cell(value, isNumber = false) {
 }
 
 function showHistory() {
-  const handoff = state.history[1];
+  const handoff = state.history[2];
   const comparison = byId("comparison");
   comparison.dataset.ready = Boolean(handoff?.matched);
   comparison.textContent = handoff?.matched
@@ -327,19 +457,19 @@ function showHistory() {
 }
 
 async function generate() {
-  if (state.busy || state.protocolReady === false || (state.current?.complete && !state.current?.retryable)) return;
+  if (state.busy || state.protocolReady === false || state.reveal !== "ready" || (state.current?.complete && !state.current?.retryable)) return;
   const step = currentStep();
   const run = { step, measure: {}, answer: "", outputCount: 0, phase: "request", complete: false };
   state.busy = true;
   state.current = run;
-  output.replaceChildren();
-  output.hidden = true;
-  byId("output-empty").hidden = false;
+  clearOutput();
   byId("output-empty").textContent = "Aguardando o primeiro token…";
+  focusOn(byId("inference-title"), { block: "start" });
   showControls();
   showJourney();
   showMetrics(run);
   showRoute(run, "request");
+  showPhases(run);
   badge("running", "Executando");
   notify(`Gerando no worker ${step.worker}…`);
   try {
@@ -351,14 +481,15 @@ async function generate() {
       state.needsReset = false;
     }
     const options = { step: step.id, mode: "redis" };
-    if (step.id === "handoff") options.previous_answer = state.history[0].answer;
+    if (step.id !== "triage") options.previous_answer = state.history[0].answer;
+    if (step.id === "handoff") options.followup_answer = state.history[1].answer;
     await readEvents(await endpoint("/api/generate", options), (event) => applyEvent(run, event));
     if (!run.complete) throw new Error("A resposta terminou sem métricas finais.");
     const hasData = step.expected === "miss" ? (run.measure.redis_write_bytes ?? run.measure.redis_bytes) > 0
       : run.measure.cached_tokens > 0;
     const originalKey = state.history[0]?.measure.key;
     const sameKey = Boolean(run.measure.key) && (step.id === "triage" || run.measure.key === originalKey);
-    const hasAnswer = run.answer.trim().length > 0 && (step.id !== "triage" || [...run.answer].length <= 1200);
+    const hasAnswer = run.answer.trim().length > 0 && (step.id === "handoff" || [...run.answer].length <= 1200);
     run.matched = !run.redisWarning && run.measure.source === step.expected && hasData && sameKey && hasAnswer;
     run.retryable = Boolean(run.redisWarning);
     state.history[state.index] = run;
@@ -385,6 +516,8 @@ async function generate() {
 async function reset() {
   if (state.busy) return;
   state.busy = true;
+  stopReveal();
+  if (state.reveal === "typing") setReveal("ready", state.revealedQuestion);
   showControls();
   try {
     await endpoint("/api/reset", {});
@@ -402,18 +535,29 @@ async function reset() {
   }
 }
 
-byId("generate-button").addEventListener("click", generate);
+byId("generate-button").addEventListener("click", async () => {
+  if (state.reveal === "ready") {
+    void generate();
+    return;
+  }
+  if (state.reveal !== "idle" || state.busy || state.protocolReady === false) return;
+  if (!state.scenario && !(await status({ report: true }))) return;
+  revealQuestion();
+});
 byId("reset-button").addEventListener("click", reset);
 byId("next-button").addEventListener("click", () => {
   if (state.busy || state.protocolReady === false || !state.current?.complete) return;
-  if (!state.current.matched || isLast()) {
+  if (!state.current.matched) {
     void reset();
     return;
   }
+  if (isLast()) {
+    focusOn(byId("history-title"), { block: "start", desktop: true });
+    return;
+  }
   state.index += 1;
-  loadStep();
+  loadStep({ expose: true });
   showHistory();
-  void generate();
 });
 
 byId("copy-key").addEventListener("click", async () => {
